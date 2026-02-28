@@ -21,7 +21,8 @@ if __name__ == "__main__":
     parser.add_argument("--gt_dir", type=str, help="The path to the output directory that stores the relighting ground truth.")
     args = parser.parse_args()
 
-    light_name_list = ["bridge", "city", "fireplace", "forest", "night"]
+    # light_name_list = ["bridge", "city", "fireplace", "forest", "night"]
+    light_name_list = ["sunset", "snow", "forest", "night"]
 
     for light_name in light_name_list:
         print(f"evaluation {light_name}")

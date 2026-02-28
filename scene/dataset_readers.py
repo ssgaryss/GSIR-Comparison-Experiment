@@ -18,6 +18,10 @@ from typing import Dict, List, NamedTuple, Optional, Tuple
 import numpy as np
 from PIL import Image
 from plyfile import PlyData, PlyElement
+from tqdm import tqdm
+import cv2
+import imageio
+from utils.graphics_utils import srgb_to_rgb, rgb_to_srgb
 
 from scene.colmap_loader import (
     qvec2rotmat,
@@ -322,5 +326,147 @@ def readNerfSyntheticInfo(
     )
     return scene_info
 
+def readSynthetic4RelightInfo(path, white_background, eval, debug=False):
+    
+    def readCamerasFromTransforms3(path, transformsfile, white_background, extension=".png", debug=False):
+        cam_infos = []
 
-sceneLoadTypeCallbacks = {"Colmap": readColmapSceneInfo, "Blender": readNerfSyntheticInfo}
+        with open(os.path.join(path, transformsfile)) as json_file:
+            contents = json.load(json_file)
+            fovx = contents["camera_angle_x"]
+
+            frames = contents["frames"]
+            for idx, frame in enumerate(tqdm(frames)):
+                # if not idx % 10 == 0:
+                #     continue
+                # if idx > 1:
+                #     break
+                image_path = os.path.join(path, frame["file_path"] + extension)
+                mask_path = image_path.replace("_rgb.exr", "_mask.png")
+                image_name = Path(image_path).stem
+
+                # NeRF 'transform_matrix' is a camera-to-world transform
+                c2w = np.array(frame["transform_matrix"])
+                # change from OpenGL/Blender camera axes (Y up, Z back) to COLMAP (Y down, Z forward)
+                c2w[:3, 1:3] *= -1
+
+                # get the world-to-camera transform and set R, T
+                w2c = np.linalg.inv(c2w)
+                R = np.transpose(w2c[:3, :3])  # R is stored transposed due to 'glm' in CUDA code
+                T = w2c[:3, 3]
+
+                bg = 1 if white_background else 0
+                
+                image = load_img_rgb(image_path)
+                mask = load_mask_bool(mask_path).astype(np.float32)
+
+                bg = np.array([1, 1, 1]) if white_background else np.array([0, 0, 0])
+                arr = image[..., :3] * mask[..., None] + bg * (1 - mask[..., None])
+                
+                # H, W = image.shape[:2]
+                # fo = fov2focal(fovx, W)
+                # K = np.array([
+                #     [fo, 0, W/2],
+                #     [0, fo, H/2],
+                #     [0, 0, 1],
+                # ])
+                
+                image = Image.fromarray(np.array(arr*255.0, dtype=np.byte), "RGB")
+                fo = fov2focal(fovx, image.size[0])
+
+                W,H = image.size[0], image.size[1]
+                K = np.array([
+                    [fo, 0, W/2],
+                    [0, fo, H/2],
+                    [0, 0, 1],
+                ])
+
+                fovy = focal2fov(fov2focal(fovx, image.size[0]), image.size[1])
+                FovY = fovy 
+                FovX = fovx
+                
+                cam_infos.append(
+                    CameraInfo(
+                        uid=idx,
+                        R=R,
+                        T=T,
+                        FovY=FovY,
+                        FovX=FovX,
+                        image=image,
+                        image_path=image_path,
+                        image_name=image_name,
+                        width=image.size[0],
+                        height=image.size[1],
+                    )
+                )
+                
+        return cam_infos
+    
+    def load_mask_bool(mask_file):
+        mask = imageio.imread(mask_file, mode='L')
+        mask = mask.astype(np.float32)
+        mask[mask > 0.5] = 1.0
+
+        return mask
+    
+    def load_img_rgb(path):
+        
+        if path.endswith(".exr"):
+            # 读取 EXR (保持 float32)
+            img = cv2.imread(path, cv2.IMREAD_UNCHANGED)
+
+            if img is None:
+                raise RuntimeError(f"Failed to load EXR: {path}")
+
+            # OpenCV 默认 BGR → 转 RGB
+            img = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
+
+            # 确保 float32
+            img = img.astype(np.float32)
+
+            # sRGB 转换
+            img[..., 0:3] = rgb_to_srgb(img[..., 0:3])
+        else:
+            img = imageio.imread(path)
+            img = img / 255
+            # img[..., 0:3] = srgb_to_rgb(img[..., 0:3])
+        return img
+    
+    print("Reading Training Transforms")
+    train_cam_infos = readCamerasFromTransforms3(path, "transforms_train.json", white_background, "_rgb.exr", debug=debug)
+    if eval:
+        print("Reading Test Transforms")
+        test_cam_infos = readCamerasFromTransforms3(path, "transforms_test.json", white_background, "_rgba.png", debug=debug)
+    else:
+        test_cam_infos = []
+
+    nerf_normalization = getNerfppNorm(train_cam_infos)
+
+    ply_path = os.path.join(path, "points3d.ply")
+    if not os.path.exists(ply_path):
+        # Since this data set has no colmap data, we start with random points
+        num_pts = 100_000
+        print(f"Generating random point cloud ({num_pts})...")
+
+        # We create random points inside the bounds of the synthetic Blender scenes
+        xyz = np.random.random((num_pts, 3)) * 2.6 - 1.3
+        shs = np.random.random((num_pts, 3)) / 255.0
+
+        storePly(ply_path, xyz, SH2RGB(shs) * 255)
+
+    try:
+        pcd = fetchPly(ply_path)
+    except:
+        pcd = None
+
+    scene_info = SceneInfo(point_cloud=pcd,
+                           train_cameras=train_cam_infos,
+                           test_cameras=test_cam_infos,
+                           nerf_normalization=nerf_normalization,
+                           ply_path=ply_path)
+
+    return scene_info
+
+
+
+sceneLoadTypeCallbacks = {"Colmap": readColmapSceneInfo, "Blender": readNerfSyntheticInfo, "Synthetic4Relight": readSynthetic4RelightInfo}

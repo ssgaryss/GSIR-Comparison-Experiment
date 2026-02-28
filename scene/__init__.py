@@ -60,10 +60,14 @@ class Scene:
         if os.path.exists(os.path.join(args.source_path, "sparse")):
             scene_info = sceneLoadTypeCallbacks["Colmap"](args.source_path, args.images, args.eval)
         elif os.path.exists(os.path.join(args.source_path, "transforms_train.json")):
-            print("Found transforms_train.json file, assuming Blender data set!")
-            scene_info = sceneLoadTypeCallbacks["Blender"](
-                args.source_path, args.white_background, args.eval
-            )
+            if "TensoIR" in args.source_path:
+                print("Found TensoIR, assuming Synthetic4Relight data set!")
+                scene_info = sceneLoadTypeCallbacks["Blender"](
+                    args.source_path, args.white_background, args.eval
+                )
+            elif "Synthetic4Relight" in args.source_path:
+                print("Found Synthetic4Relight, assuming Synthetic4Relight data set!")
+                scene_info = sceneLoadTypeCallbacks["Synthetic4Relight"](args.source_path, args.white_background, args.eval)
         else:
             assert False, "Could not recognize scene type!"
 

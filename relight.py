@@ -18,6 +18,7 @@ from scene import Scene
 from utils.general_utils import safe_state
 from utils.image_utils import viridis_cmap
 import nvdiffrast.torch as dr
+from utils.debug_utils import FPSMeter
 
 
 def read_hdr(path: str) -> np.ndarray:
@@ -108,17 +109,21 @@ def render_set(
     canonical_rays = scene.get_canonical_rays()
 
     background = torch.tensor([0, 0, 0], dtype=torch.float32, device="cuda")
+    
+    meter = FPSMeter(use_cuda_sync=True)
     for idx, view in enumerate(tqdm(views, desc="Rendering progress")):
         background[...] = 0.0  # NOTE: set zero
-        rendering_result = render(
-            viewpoint_camera=view,
-            pc=scene.gaussians,
-            pipe=pipeline,
-            bg_color=background,
-            inference=True,
-            pad_normal=True,
-            derive_normal=True,
-        )
+        
+        with meter.frame("render"):
+            rendering_result = render(
+                viewpoint_camera=view,
+                pc=scene.gaussians,
+                pipe=pipeline,
+                bg_color=background,
+                inference=True,
+                pad_normal=True,
+                derive_normal=True,
+            )
 
         depth_map = rendering_result["depth_map"]
 
@@ -159,6 +164,9 @@ def render_set(
         torchvision.utils.save_image(
             render_rgb, os.path.join(relight_path, f"{idx:05d}_{light_name}.png")
         )
+        
+    fps_summary = meter.summary(warmup=10)  # 前10帧当warmup，不计入统计（可按需调）
+    print(f"[{name}] FPS summary:", fps_summary)
 
 
 @torch.no_grad()

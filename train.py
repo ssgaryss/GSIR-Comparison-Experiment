@@ -314,7 +314,7 @@ def training(
                 mask=normal_mask.permute(1, 2, 0),  # [H, W, 1]
                 albedo=albedo_map.permute(1, 2, 0),  # [H, W, 3]
                 roughness=roughness_map.permute(1, 2, 0),  # [H, W, 1]
-                metallic=metallic_map.permute(1, 2, 0) if metallic else None,  # [H, W, 1]
+                metallic=metallic_map.permute(1, 2, 0),  # [H, W, 1]
                 tone=tone,
                 gamma=gamma,
                 occlusion=occlusion,
@@ -614,9 +614,7 @@ def training_report(
                             mask=normal_mask.permute(1, 2, 0),  # [H, W, 1]
                             albedo=albedo_map.permute(1, 2, 0),  # [H, W, 3]
                             roughness=roughness_map.permute(1, 2, 0),  # [H, W, 1]
-                            metallic=metallic_map.permute(1, 2, 0)
-                            if metallic
-                            else None,  # [H, W, 1]
+                            metallic=metallic_map.permute(1, 2, 0),  # [H, W, 1]
                             tone=tone,
                             gamma=gamma,
                             brdf_lut=brdf_lut,
